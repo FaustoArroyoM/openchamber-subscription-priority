@@ -11,8 +11,10 @@
       <header class="eyebrow">Priority order</header>
       <p class="muted">The top one is tried first when a chat hits a usage limit. Drag to reorder.</p>
       <ol id="rows" aria-label="Models in order of preference"></ol>
-      <p id="empty" class="muted" hidden>No models yet. Add at least two, from different subscriptions.</p>
-      <button type="button" id="add" disabled>Add model</button>
+      <p id="empty" class="muted" hidden>Nothing in the order yet. Press Use on at least two subscriptions.</p>
+      <div id="others-title" class="eyebrow" hidden>Not used</div>
+      <ul id="others" aria-label="Other connected subscriptions"></ul>
+      <button type="button" id="add" disabled hidden>Add model</button>
       <p id="note" role="status"></p>
     </main>
     <script src="main.js"></script>

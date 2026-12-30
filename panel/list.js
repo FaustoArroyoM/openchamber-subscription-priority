@@ -1,14 +1,5 @@
 // Same shape the plugin accepts: "provider/model" or "provider/model#variant".
 const ENTRY = /^([^/\s]+)\/([^#\s]+)(?:#(\S+))?$/;
-const NAMES = {
-  'claude-agent': 'Claude subscription',
-  anthropic: 'Anthropic API',
-  openai: 'OpenAI',
-  google: 'Google',
-  openrouter: 'OpenRouter',
-  'github-copilot': 'GitHub Copilot',
-};
-
 export function parsePriority(value) {
   const entries = Array.isArray(value) ? value : String(value ?? '').split(',');
   return entries.map((entry) => String(entry).trim()).filter(Boolean).map((entry) => {
@@ -36,4 +27,21 @@ export const describe = (rows) => rows.map((row, index) => {
   return first < index ? `Never used: same subscription as ${first + 1}.` : '';
 });
 
-export const providerName = (id) => NAMES[id] ?? id;
+export function parseCatalog(text) {
+  try {
+    const { providers } = JSON.parse(text);
+    return Array.isArray(providers) ? providers : null;
+  } catch {
+    return null;
+  }
+}
+
+export const unused = (rows, catalog) => catalog.filter((provider) => !rows.some((row) => row.providerID === provider.id));
+
+export const entryFor = (provider) => ({ providerID: provider.id, modelID: provider.models[0].id, variant: '' });
+
+export function efforts(row, catalog) {
+  const model = catalog.find((provider) => provider.id === row.providerID)?.models.find((m) => m.id === row.modelID);
+  const list = ['', ...(model?.variants ?? [])];
+  return list.includes(row.variant) ? list : [...list, row.variant];
+}

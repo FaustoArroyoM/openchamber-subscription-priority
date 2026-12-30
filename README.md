@@ -11,8 +11,11 @@ Needs OpenChamber 2.12.1 or later with the OpenCode it manages.
 
 1. Open **Settings → Extensions**, paste this repository's URL into **Folder, ZIP, or URL** and choose **Add**.
 2. Approve **Add a plugin to OpenCode**.
-3. Open the **Subscription Priority** panel in the right rail and choose **Add model**. It opens OpenChamber's model picker with your connected subscriptions.
-4. Drag the rows into order, and pick an effort level if you want one. Changes save by themselves.
+3. Open **Subscription Priority** under **Pages** in the left sidebar (or its icon in the right rail).
+4. Your connected subscriptions are listed. Choose a model for each and press **Use**.
+5. Drag the rows into order, and pick an effort level if you want one. Changes save by themselves.
+
+The list of subscriptions is written by the plugin to `~/.config/opencode-subscription-priority/catalog.json` (names of providers and models only, no keys), and the page is allowed to read that one file.
 
 The extension's settings screen shows the same list as one line of text.
 

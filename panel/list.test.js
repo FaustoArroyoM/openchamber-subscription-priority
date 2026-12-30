@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { describe, move, parsePriority, providerName, serialize } from './list.js';
+import { describe, move, parsePriority, serialize } from './list.js';
 
 test('the saved line and the rows are two views of the same list', () => {
   const rows = parsePriority(' claude-agent/opus#high, openrouter/meta/llama ,');
@@ -30,10 +30,4 @@ test('moving reorders without changing the original and stays inside the list', 
 test('says which entries can never be used as a fallback', () => {
   const rows = parsePriority('claude-agent/opus, openai/gpt, claude-agent/sonnet');
   assert.deepEqual(describe(rows).map((note) => note), ['', '', 'Never used: same subscription as 1.']);
-});
-
-test('names the common subscriptions', () => {
-  assert.equal(providerName('claude-agent'), 'Claude subscription');
-  assert.equal(providerName('openai'), 'OpenAI');
-  assert.equal(providerName('something'), 'something');
 });

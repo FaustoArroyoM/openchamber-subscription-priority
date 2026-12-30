@@ -1,5 +1,7 @@
 // A plain { id, setup } export is a complete OpenCode V2 plugin, so there is nothing to install.
 
+import { writeCatalog } from './catalog.js';
+
 const FALLBACK_COOLDOWN_MS = 60 * 60 * 1000;
 // A reset time that is already past must not let two exhausted providers hand a chat back and forth.
 const MIN_COOLDOWN_MS = 60 * 1000;
@@ -31,6 +33,15 @@ function cooldownFor(error) {
 export default {
   id: 'subscription-priority',
   async setup(ctx) {
+    const publishCatalog = (keepKnown) => writeCatalog(ctx, undefined, { keepKnown }).catch((error) => {
+      console.error('subscription-priority: could not list subscriptions', error);
+    });
+    if (ctx.provider && ctx.model) {
+      for (const delay of [1_000, 8_000, 30_000]) setTimeout(() => void publishCatalog(true), delay).unref();
+      // By the time someone sends a message every provider is loaded.
+      await ctx.session.hook('prompt', () => void publishCatalog(false));
+    }
+
     // OpenChamber's settings screen stores one comma-separated line; an opencode.json list also works.
     const configured = ctx.options.priority ?? [];
     const entries = Array.isArray(configured)
