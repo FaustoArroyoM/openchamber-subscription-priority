@@ -1,20 +1,19 @@
-import { connectHost, HostRequestError, type GuestModelRef } from '@openchamber/sdk';
+import { connectHost, HostRequestError } from '@openchamber/sdk';
 import { applyHostReady } from '@openchamber/sdk/ui';
-import { describe, efforts, entryFor, move, parseCatalog, parsePriority, serialize, unused } from './list.js';
+import { modelChoices, move, parseCatalog, parsePriority, serialize, unused } from './list.js';
 
-type Row = { providerID?: string; modelID?: string; variant?: string; invalid?: string };
-type Provider = { id: string; name: string; models: { id: string; name: string; variants: string[] }[] };
+type Provider = { id: string; name: string; auto?: { id: string; variant?: string }; models?: { id: string; name: string }[] };
+type Row = { id: string; model: string; variant: string };
 
 const host = connectHost();
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const list = byId('rows');
-const add = byId<HTMLButtonElement>('add');
 const CATALOG = '~/.config/opencode-subscription-priority/catalog.json';
 
 let rows: Row[] = [];
-let catalog: Provider[] | null = null;
-// The model shown for a subscription that isn't in the priority yet.
+// The model chosen for a subscription that isn't in the order yet.
 const picked = new Map<string, string>();
+let catalog: Provider[] | null = null;
 let loaded = false;
 let dragging = false;
 let message = '';
@@ -86,35 +85,34 @@ function startDrag(event: PointerEvent, item: HTMLElement) {
   grip.addEventListener('pointercancel', onEnd);
 }
 
-const providerOf = (id: string | undefined) => catalog?.find((provider) => provider.id === id);
+const providerOf = (id: string) => catalog?.find((provider) => provider.id === id);
+const nameOf = (id: string) => providerOf(id)?.name ?? id;
 
-function chooser(label: string, options: { value: string; text: string }[], value: string, onChange: (next: string) => void) {
-  const wrap = element('label', '', `${label} `);
-  const select = element('select');
-  for (const option of options) select.append(new Option(option.text, option.value, false, option.value === value));
-  select.addEventListener('change', () => onChange(select.value));
-  wrap.append(select);
-  return wrap;
-}
-
-function modelChooser(provider: Provider | undefined, modelID: string, onChange: (next: string) => void) {
-  const options = (provider?.models ?? []).map((model) => ({ value: model.id, text: model.name }));
-  // A saved model that is no longer offered stays visible until the user changes it.
-  if (!options.some((option) => option.value === modelID)) options.unshift({ value: modelID, text: modelID });
-  return chooser('Model', options, modelID, onChange);
-}
-
-const heading = (title: string, subtitle: string) => {
+function info(id: string, model: string, onModel: (next: string) => void) {
   const node = element('div', 'name');
-  node.append(element('strong', '', title), element('span', '', subtitle));
+  node.append(element('strong', '', nameOf(id)));
+  if (catalog && !providerOf(id)) {
+    node.append(element('span', '', 'Not connected right now'));
+    return node;
+  }
+  const select = element('select', 'model');
+  select.setAttribute('aria-label', `Default model for ${nameOf(id)}`);
+  for (const choice of modelChoices(providerOf(id), model)) {
+    select.append(new Option(choice.text, choice.value, false, choice.value === model));
+  }
+  select.addEventListener('change', () => {
+    select.blur();
+    onModel(select.value);
+  });
+  node.append(select);
   return node;
-};
+}
 
-function rowElement(row: Row, index: number, warning: string) {
+function rowElement(row: Row, index: number) {
   const item = element('li');
   const grip = element('button', 'grip', '⠿');
   grip.type = 'button';
-  grip.setAttribute('aria-label', `Reorder item ${index + 1}. Drag, or use the up and down arrow keys.`);
+  grip.setAttribute('aria-label', `Reorder ${nameOf(row.id)}. Drag, or use the up and down arrow keys.`);
   grip.addEventListener('pointerdown', (event) => startDrag(event, item));
   grip.addEventListener('keydown', (event) => {
     const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
@@ -124,60 +122,37 @@ function rowElement(row: Row, index: number, warning: string) {
     change(move(rows, index, to), to);
   });
 
-  const provider = providerOf(row.providerID);
-  const name = row.invalid
-    ? heading(row.invalid, 'Unreadable entry')
-    : heading(provider?.name ?? row.providerID ?? '', provider ? row.providerID ?? '' : 'Not connected right now');
-
   const remove = element('button', 'remove', '✕');
   remove.type = 'button';
-  remove.setAttribute('aria-label', `Stop using item ${index + 1}`);
-  remove.addEventListener('click', () => change(rows.filter((_, at) => at !== index)));
+  remove.setAttribute('aria-label', `Stop using ${nameOf(row.id)}`);
+  remove.addEventListener('click', () => change(rows.filter((other) => other.id !== row.id)));
 
-  const replace = (next: Row) => change(rows.map((other, at) => (at === index ? next : other)));
-  const details = element('div', 'effort');
-  if (!row.invalid) {
-    details.append(modelChooser(provider, row.modelID ?? '', (modelID) => replace({ ...row, modelID, variant: '' })));
-    const levels: string[] = efforts(row, catalog ?? []);
-    if (levels.length > 1) {
-      details.append(chooser('Effort', levels.map((level) => ({ value: level, text: level || 'Default' })), row.variant ?? '',
-        (variant) => replace({ ...row, variant })));
-    }
-  }
-  if (warning) details.append(element('span', 'warning', warning));
-
-  item.append(grip, element('span', 'rank', String(index + 1)), name, remove, details);
+  const fix = (model: string) => change(rows.map((other) => (other.id === row.id ? { id: row.id, model, variant: '' } : other)));
+  item.append(grip, element('span', 'rank', String(index + 1)), info(row.id, row.model, fix), remove);
   return item;
 }
 
 function unusedElement(provider: Provider) {
   const item = element('li', 'idle');
-  const modelID = picked.get(provider.id) ?? entryFor(provider).modelID;
-  const use = element('button', 'use', 'Use');
+  const use = element('button', 'use', 'Add');
   use.type = 'button';
   use.setAttribute('aria-label', `Add ${provider.name} to the priority order`);
-  use.addEventListener('click', () => change([...rows, { providerID: provider.id, modelID, variant: '' }]));
-  const details = element('div', 'effort');
-  details.append(modelChooser(provider, modelID, (next) => picked.set(provider.id, next)));
-  item.append(heading(provider.name, provider.id), use, details);
+  use.addEventListener('click', () => change([...rows, { id: provider.id, model: picked.get(provider.id) ?? '', variant: '' }]));
+  item.append(info(provider.id, picked.get(provider.id) ?? '', (model) => picked.set(provider.id, model)), use);
   return item;
 }
 
 function render() {
-  if (dragging) return;
-  const warnings = describe(rows);
-  list.replaceChildren(...rows.map((row, index) => rowElement(row, index, warnings[index] ?? '')));
+  // Redrawing would close a model list the user has open.
+  if (dragging || document.activeElement instanceof HTMLSelectElement) return;
+  list.replaceChildren(...rows.map(rowElement));
   const others: Provider[] = catalog ? unused(rows, catalog) : [];
   byId('others').replaceChildren(...others.map(unusedElement));
   byId('others-title').hidden = others.length === 0;
   byId('empty').hidden = !loaded || rows.length > 0;
-  // The picker is only needed while the subscription list isn't there yet.
-  add.hidden = catalog !== null;
-  add.disabled = !loaded;
-  const subscriptions = new Set(rows.filter((row) => !row.invalid).map((row) => row.providerID)).size;
   byId('note').textContent = [
     message,
-    loaded && rows.length > 0 && subscriptions < 2 ? 'Nothing switches until you add a second subscription.' : '',
+    loaded && rows.length === 1 ? 'Nothing switches until you add a second subscription.' : '',
     loaded && !catalog ? 'Your subscriptions appear here after you send a message in any chat.' : '',
   ].filter(Boolean).join(' ');
 }
@@ -192,25 +167,6 @@ async function loadCatalog() {
     // Not written yet; the next poll tries again.
   }
 }
-
-add.addEventListener('click', async () => {
-  let model: GuestModelRef | null;
-  try {
-    model = await host.pickModel!();
-  } catch (error) {
-    message = failure(error);
-    render();
-    return;
-  }
-  if (!model) return;
-  const { providerID, modelID } = model;
-  if (rows.some((row) => row.providerID === providerID && row.modelID === modelID)) {
-    message = 'That model is already in the list.';
-    render();
-    return;
-  }
-  change([...rows, { providerID, modelID, variant: '' }]);
-});
 
 async function load() {
   try {

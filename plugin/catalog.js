@@ -3,19 +3,31 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { subscriptionOf } from './accounts.js';
+import { canChat, newestFirst } from './models.js';
 
 export const catalogPath = (home = homedir()) => path.join(home, '.config', 'opencode-subscription-priority', 'catalog.json');
 
-export function buildCatalog(providers, models) {
-  return providers.map((provider) => ({
-    id: provider.id,
-    name: provider.name,
-    models: models
-      .filter((model) => model.providerID === provider.id && model.enabled !== false && (model.type ?? 'language') === 'language')
-      .sort((a, b) => (b.time?.released ?? 0) - (a.time?.released ?? 0) || a.id.localeCompare(b.id))
-      .map((model) => ({ id: model.id, name: model.name, variants: (model.variants ?? []).map((variant) => variant.id) })),
-  })).filter((provider) => provider.models.length > 0);
-}
+/**
+ * One row per subscription: a provider, or each account of a provider that has several.
+ * `auto` is what the switcher would pick there: the last model used, else the newest.
+ */
+export const buildCatalog = (providers, models, last = {}) => providers.flatMap((provider) => {
+  const chat = models.filter((model) => model.providerID === provider.id && canChat(model));
+  const ids = [...new Set(chat.map(subscriptionOf))].sort();
+  return ids.map((id) => {
+    const account = id.split('@')[1] ?? (ids.length > 1 ? 'main account' : '');
+    const offered = chat.filter((model) => subscriptionOf(model) === id).sort(newestFirst);
+    const used = offered.find((model) => model.id === last[id]?.id);
+    return {
+      id,
+      name: account ? `${provider.name} (${account})` : provider.name,
+      auto: used ? { id: used.id, ...(last[id].variant ? { variant: last[id].variant } : {}) } : { id: offered[0].id },
+      // The row already says which account it is.
+      models: offered.map((model) => ({ id: model.id, name: (model.name ?? model.id).replace(` (${account})`, '') })),
+    };
+  });
+});
 
 async function known(file) {
   try {
@@ -28,7 +40,10 @@ async function known(file) {
 /** `keepKnown` is for the moments after start, when providers are still registering. */
 export async function writeCatalog(ctx, file = catalogPath(), { keepKnown = false } = {}) {
   const [providers, models] = await Promise.all([ctx.provider.list(), ctx.model.list()]);
-  const catalog = buildCatalog(providers.data ?? providers, models.data ?? models);
+  const offered = models.data ?? models;
+  const ids = [...new Set(offered.map(subscriptionOf))];
+  const used = await Promise.all(ids.map(async (id) => [id, await ctx.storage?.get(`last:${id}`)]));
+  const catalog = buildCatalog(providers.data ?? providers, offered, Object.fromEntries(used));
   if (keepKnown) {
     catalog.push(...(await known(file)).filter((old) => !catalog.some((provider) => provider.id === old.id)));
   }

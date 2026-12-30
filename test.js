@@ -7,12 +7,24 @@ const claude = { providerID: 'claude-agent', id: 'sonnet' };
 const gpt = { providerID: 'openai', id: 'gpt', variant: 'high' };
 const quota = { type: 'provider.quota', message: 'limit', retryAfterMs: 3_600_000 };
 
-async function fixture({ model = claude, store = new Map(), options = { priority } } = {}) {
+const offered = [
+  { providerID: 'claude-agent', id: 'sonnet', type: undefined, time: { released: 5 } },
+  { providerID: 'claude-agent', id: 'opus', time: { released: 6 } },
+  { providerID: 'claude-agent', id: 'sonnet@claude-b', time: { released: 5 } },
+  { providerID: 'claude-agent', id: 'opus@claude-b', time: { released: 6 } },
+  { providerID: 'openai', id: 'gpt-old', type: 'chat', time: { released: 1 } },
+  { providerID: 'openai', id: 'gpt-new-fast', type: 'chat', time: { released: 9 } },
+  { providerID: 'openai', id: 'gpt-new', type: 'chat', time: { released: 9 } },
+  { providerID: 'openai', id: 'voice', type: 'realtime', time: { released: 20 } },
+];
+
+async function fixture({ model = claude, store = new Map(), options = { priority }, models = offered } = {}) {
   const hooks = {};
   const switches = [];
   const record = { id: 'ses_1', model };
   await plugin.setup({
     options,
+    model: { list: async () => ({ data: models }) },
     storage: {
       get: async (key) => store.get(key),
       set: async (key, value) => void store.set(key, value),
@@ -97,4 +109,49 @@ test('the list can be the one line typed into the settings screen', async () => 
   const f = await fixture({ options: { priority: ' claude-agent/sonnet, openai/gpt#high ' } });
   await f.fail();
   assert.deepEqual(f.switches, [gpt]);
+});
+
+test('a subscription without a model gets the one last used on it', async () => {
+  const store = new Map();
+  const options = { priority: 'claude-agent, openai' };
+  const earlier = await fixture({ store, options, model: { providerID: 'openai', id: 'gpt-old', variant: 'high' } });
+  await earlier.prompt();
+  const f = await fixture({ store, options });
+  await f.fail();
+  assert.deepEqual(f.switches, [{ providerID: 'openai', id: 'gpt-old', variant: 'high' }]);
+});
+
+test('a subscription never used starts on its newest regular chat model', async () => {
+  const f = await fixture({ options: { priority: 'claude-agent, openai' } });
+  await f.fail();
+  assert.deepEqual(f.switches, [{ providerID: 'openai', id: 'gpt-new' }]);
+});
+
+test('a remembered model that is no longer offered is not used', async () => {
+  const store = new Map([['last:openai', { providerID: 'openai', id: 'retired' }]]);
+  const f = await fixture({ store, options: { priority: 'claude-agent, openai' } });
+  await f.fail();
+  assert.equal(f.switches[0].id, 'gpt-new');
+});
+
+test('a subscription with no usable model is passed over', async () => {
+  const f = await fixture({ options: { priority: 'claude-agent, gone, openai' } });
+  await f.fail();
+  assert.equal(f.switches[0].providerID, 'openai');
+});
+
+test('two accounts of one provider are separate subscriptions', async () => {
+  const f = await fixture({
+    options: { priority: 'claude-agent, claude-agent@claude-b, openai' },
+    model: { providerID: 'claude-agent', id: 'sonnet', variant: 'high' },
+  });
+  await f.fail();
+  // The same model carries on, on the other account.
+  assert.deepEqual(f.switches, [{ providerID: 'claude-agent', id: 'sonnet@claude-b', variant: 'high' }]);
+  await f.fail();
+  assert.equal(f.switches[1].providerID, 'openai');
+  f.store.set('exhausted:claude-agent@claude-b', Date.now() - 1);
+  f.store.set('exhausted:claude-agent', Date.now() - 1);
+  await f.prompt();
+  assert.equal(f.record.model.id, 'sonnet');
 });

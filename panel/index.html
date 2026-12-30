@@ -8,14 +8,17 @@
   </head>
   <body>
     <main>
-      <header class="eyebrow">Priority order</header>
-      <p class="muted">The top one is tried first when a chat hits a usage limit. Drag to reorder.</p>
-      <ol id="rows" aria-label="Models in order of preference"></ol>
-      <p id="empty" class="muted" hidden>Nothing in the order yet. Press Use on at least two subscriptions.</p>
-      <div id="others-title" class="eyebrow" hidden>Not used</div>
+      <header>
+        <h1>Subscription priority</h1>
+        <p>When a chat hits a usage limit, it moves down this list. Drag to reorder.</p>
+        <p class="hint">Under each name is its default model. <b>Automatic</b> uses the last model you used there, and you can pick a fixed one instead. Between your Claude accounts, Automatic keeps the model you are on.</p>
+      </header>
+      <h2>Priority order</h2>
+      <ol id="rows" aria-label="Subscriptions in order of preference"></ol>
+      <p id="empty" class="hint" hidden>Nothing in the order yet. Add at least two subscriptions.</p>
+      <h2 id="others-title" hidden>Not added</h2>
       <ul id="others" aria-label="Other connected subscriptions"></ul>
-      <button type="button" id="add" disabled hidden>Add model</button>
-      <p id="note" role="status"></p>
+      <p id="note" class="hint" role="status"></p>
     </main>
     <script src="main.js"></script>
   </body>

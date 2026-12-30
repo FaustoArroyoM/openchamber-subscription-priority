@@ -1,46 +1,20 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { test } from 'node:test';
 import { buildCatalog, writeCatalog } from '../plugin/catalog.js';
-import { efforts, entryFor, parseCatalog, unused } from './list.js';
 
-const providers = [{ id: 'claude-agent', name: 'Claude' }, { id: 'openai', name: 'OpenAI' }, { id: 'empty', name: 'Empty' }];
-const model = (providerID, id, released, variants = [], extra = {}) => ({
-  providerID, id, name: id.toUpperCase(), time: { released }, variants: variants.map((v) => ({ id: v })), ...extra,
-});
+const providers = [{ id: 'openai', name: 'OpenAI' }, { id: 'claude-agent', name: 'Claude Agent' }, { id: 'voiceonly', name: 'Voice' }];
+// Claude's models carry no type; OpenAI's say "chat".
 const models = [
-  model('claude-agent', 'old', 1, ['low']),
-  model('claude-agent', 'new', 2, ['low', 'high']),
-  model('openai', 'gpt', 1),
-  model('openai', 'voice', 9, [], { type: 'realtime' }),
-  model('openai', 'off', 9, [], { enabled: false }),
+  { providerID: 'claude-agent', id: 'sonnet' },
+  { providerID: 'openai', id: 'gpt', type: 'chat' },
+  { providerID: 'voiceonly', id: 'v', type: 'realtime' },
 ];
 
-test('the catalog lists each connected subscription with its usable models, newest first', () => {
-  const catalog = buildCatalog(providers, models);
-  assert.deepEqual(catalog.map((p) => [p.id, p.models.map((m) => m.id)]), [['claude-agent', ['new', 'old']], ['openai', ['gpt']]]);
-  assert.deepEqual(catalog[0].models[0], { id: 'new', name: 'NEW', variants: ['low', 'high'] });
-});
-
-test('subscriptions not in the priority are offered with their newest model', () => {
-  const catalog = buildCatalog(providers, models);
-  const rows = [{ providerID: 'openai', modelID: 'gpt', variant: '' }];
-  assert.deepEqual(unused(rows, catalog).map((p) => p.id), ['claude-agent']);
-  assert.deepEqual(entryFor(catalog[0]), { providerID: 'claude-agent', modelID: 'new', variant: '' });
-});
-
-test('effort levels come from the chosen model, and a saved one is never lost', () => {
-  const catalog = buildCatalog(providers, models);
-  assert.deepEqual(efforts({ providerID: 'claude-agent', modelID: 'old', variant: '' }, catalog), ['', 'low']);
-  assert.deepEqual(efforts({ providerID: 'openai', modelID: 'gpt', variant: 'max' }, catalog), ['', 'max']);
-});
-
-test('a missing or damaged catalog is reported as none', () => {
-  assert.equal(parseCatalog('nonsense'), null);
-  assert.equal(parseCatalog('{}'), null);
-  assert.deepEqual(parseCatalog('{"providers":[]}'), []);
+test('lists every subscription you can chat with', () => {
+  assert.deepEqual(buildCatalog(providers, models).map((p) => [p.id, p.name]), [['openai', 'OpenAI'], ['claude-agent', 'Claude Agent']]);
 });
 
 test('a half-loaded answer just after start does not hide subscriptions', async () => {
@@ -55,5 +29,25 @@ test('a half-loaded answer just after start does not hide subscriptions', async 
   assert.deepEqual(await ids(), ['claude-agent', 'openai']);
   // A settled answer is the truth, so a disconnected subscription goes away.
   await writeCatalog(answer(providers.slice(0, 1)), file);
-  assert.deepEqual(await ids(), ['claude-agent']);
+  assert.deepEqual(await ids(), ['openai']);
+});
+
+test('two Claude accounts are two rows', () => {
+  const two = [...models, { providerID: 'claude-agent', id: 'sonnet@claude-b' }];
+  assert.deepEqual(buildCatalog(providers.slice(0, 2), two).map((p) => p.name), [
+    'OpenAI', 'Claude Agent (main account)', 'Claude Agent (claude-b)',
+  ]);
+});
+
+test('shows the model each subscription would use: the last one, else the newest', () => {
+  const list = [
+    { providerID: 'openai', id: 'old', name: 'Old', time: { released: 1 } },
+    { providerID: 'openai', id: 'new', name: 'New', time: { released: 2 } },
+    { providerID: 'openai', id: 'new-fast', name: 'New Fast', time: { released: 3 } },
+  ];
+  const [fresh] = buildCatalog(providers.slice(0, 1), list);
+  assert.deepEqual(fresh.auto, { id: 'new' });
+  assert.deepEqual(fresh.models.map((m) => m.id), ['new', 'old', 'new-fast']);
+  const [used] = buildCatalog(providers.slice(0, 1), list, { openai: { id: 'old', variant: 'high' } });
+  assert.deepEqual(used.auto, { id: 'old', variant: 'high' });
 });

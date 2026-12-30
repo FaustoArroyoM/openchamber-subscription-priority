@@ -12,10 +12,21 @@ Needs OpenChamber 2.12.1 or later with the OpenCode it manages.
 1. Open **Settings → Extensions**, paste this repository's URL into **Folder, ZIP, or URL** and choose **Add**.
 2. Approve **Add a plugin to OpenCode**.
 3. Open **Subscription Priority** under **Pages** in the left sidebar (or its icon in the right rail).
-4. Your connected subscriptions are listed. Choose a model for each and press **Use**.
-5. Drag the rows into order, and pick an effort level if you want one. Changes save by themselves.
+4. Your connected subscriptions are listed. Press **Add** on each one you want.
+5. Drag them into order. Changes save by themselves.
 
-The list of subscriptions is written by the plugin to `~/.config/opencode-subscription-priority/catalog.json` (names of providers and models only, no keys), and the page is allowed to read that one file.
+### A second Claude account
+
+OpenChamber connects one Claude account.
+The plugin also finds other signed-in folders such as `~/.claude-work` (or the extra folders in the Claude provider's `configDir` setting), lists each as its own subscription, and adds its models to the model picker, for example **Claude Opus (claude-work)**.
+It only checks that the sign-in files exist and never reads them.
+Chats left on such a model need the extension to stay enabled.
+
+Each row shows its default model, and you don't have to choose one.
+**Automatic** follows your last used model; pick a model under the name to fix it instead.
+A chat that switches between two accounts of one provider keeps its model. Otherwise it gets the model you last used on that subscription, or its newest regular model if you have not used it since installing.
+
+The list of subscriptions is written by the plugin to `~/.config/opencode-subscription-priority/catalog.json` (provider names only, no keys), and the page is allowed to read that one file.
 
 The extension's settings screen shows the same list as one line of text.
 
@@ -27,12 +38,12 @@ Add the `plugin` folder to `~/.config/opencode/opencode.jsonc`:
 "plugins": [
   {
     "package": "/path/to/openchamber-subscription-priority/plugin",
-    "options": { "priority": ["claude-agent/sonnet", "openai/<model>#high"] }
+    "options": { "priority": ["claude-agent", "openai"] }
   }
 ]
 ```
 
-Each entry is `provider/model`, optionally followed by `#variant`.
+Each entry is a subscription (provider ID). To pin a model, write `provider/model` or `provider/model#variant`.
 The list needs at least two entries.
 
 ## What it does
