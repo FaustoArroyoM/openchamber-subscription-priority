@@ -1,0 +1,39 @@
+{
+  "name": "openchamber-subscription-priority",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Moves a chat to your next model subscription when one reaches its usage limit.",
+  "scripts": {
+    "test": "node --test test.js",
+    "check": "openchamber-guest-check ."
+  },
+  "devDependencies": {
+    "@openchamber/sdk": "2.12.1"
+  },
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.12.1"
+    },
+    "contributes": {
+      "panel": {
+        "id": "subscription-priority",
+        "name": "Subscription Priority",
+        "icon": "arrow-left-right"
+      },
+      "opencodePlugin": {
+        "entry": "plugin",
+        "options": [
+          {
+            "id": "priority",
+            "type": "string",
+            "label": "Models in order of preference",
+            "description": "Comma-separated provider/model entries, at least two. When one reaches its usage limit, the chat moves to the next and continues. That provider receives the chat history.",
+            "placeholder": "claude-agent/sonnet, openai/gpt-6.3-astra"
+          }
+        ]
+      }
+    }
+  }
+}
