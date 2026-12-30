@@ -1,11 +1,12 @@
 {
   "name": "openchamber-subscription-priority",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "license": "MIT",
   "description": "Moves a chat to your next model subscription when one reaches its usage limit.",
   "scripts": {
-    "test": "node --test test.js",
+    "build": "openchamber-guest-bundle panel/main.ts panel/main.js",
+    "test": "node --test test.js panel/list.test.js",
     "check": "openchamber-guest-check ."
   },
   "devDependencies": {
@@ -20,7 +21,9 @@
       "panel": {
         "id": "subscription-priority",
         "name": "Subscription Priority",
-        "icon": "arrow-left-right"
+        "icon": "arrow-left-right",
+        "entry": "panel/index.html",
+        "mobile": true
       },
       "opencodePlugin": {
         "entry": "plugin",

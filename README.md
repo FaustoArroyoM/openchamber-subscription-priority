@@ -11,7 +11,10 @@ Needs OpenChamber 2.12.1 or later with the OpenCode it manages.
 
 1. Open **Settings → Extensions**, paste this repository's URL into **Folder, ZIP, or URL** and choose **Add**.
 2. Approve **Add a plugin to OpenCode**.
-3. On the extension's screen, enter your models in order, for example `claude-agent/sonnet, openai/gpt-6.3-astra`.
+3. Open the **Subscription Priority** panel in the right rail and choose **Add model**. It opens OpenChamber's model picker with your connected subscriptions.
+4. Drag the rows into order, and pick an effort level if you want one. Changes save by themselves.
+
+The extension's settings screen shows the same list as one line of text.
 
 ## Set up in OpenCode alone
 
@@ -49,4 +52,4 @@ The list needs at least two entries.
 
 ## Test
 
-`npm test`
+`npm install`, `npm run build`, `npm test`, `npm run check`.

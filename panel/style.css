@@ -1,0 +1,24 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { color: var(--oc-fg); background: transparent; font: 0.875rem/1.45 var(--oc-font, system-ui, sans-serif); -webkit-font-smoothing: antialiased; }
+main { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.875rem; }
+.eyebrow { font-size: 0.78rem; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--oc-muted); }
+.muted, #note { margin: 0; color: var(--oc-muted); font-size: 0.8rem; }
+ol { display: flex; flex-direction: column; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
+li { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "grip rank name remove" ". . effort effort"; align-items: center; column-gap: 0.5rem; row-gap: 0.3rem; padding: 0.5rem 0.6rem; border-radius: var(--oc-radius, 0.5rem); background: var(--oc-elevated); }
+li[data-dragging="true"] { outline: 1px solid var(--oc-primary, currentColor); }
+button, select { font: inherit; color: inherit; background: transparent; border: 0; border-radius: 0.375rem; cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 2px solid var(--oc-focus, currentColor); outline-offset: 1px; }
+.grip { grid-area: grip; padding: 0.2rem; color: var(--oc-muted); cursor: grab; touch-action: none; }
+.rank { grid-area: rank; min-width: 1.1rem; color: var(--oc-muted); font-variant-numeric: tabular-nums; }
+.name { grid-area: name; min-width: 0; }
+.name strong, .name span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name strong { font-weight: 500; }
+.name span { color: var(--oc-muted); font-size: 0.8rem; }
+.remove { grid-area: remove; padding: 0.15rem 0.4rem; color: var(--oc-muted); }
+.effort { grid-area: effort; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.8rem; color: var(--oc-muted); }
+.effort select { padding: 0.1rem 0.3rem; color: var(--oc-fg); background: var(--oc-elevated); border: 1px solid var(--oc-border, var(--oc-muted)); }
+.warning { flex-basis: 100%; color: var(--oc-warning-text, #c98a14); }
+#add { align-self: stretch; padding: 0.45rem; background: var(--oc-elevated); font-weight: 500; }
+[hidden] { display: none !important; }
