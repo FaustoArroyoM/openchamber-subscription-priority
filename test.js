@@ -1,19 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setTimeout as sleep } from 'node:timers/promises';
 import plugin from './plugin/index.js';
 
 const priority = ['claude-agent/sonnet', 'openai/gpt#high'];
+const claude = { providerID: 'claude-agent', id: 'sonnet' };
+const gpt = { providerID: 'openai', id: 'gpt', variant: 'high' };
+const quota = { type: 'provider.quota', message: 'limit', retryAfterMs: 3_600_000 };
 
-function fixture({ session = {}, store = new Map(), options = { priority } } = {}) {
-  const calls = [];
-  const events = [];
-  let wake;
-  let promptHook;
-  const record = { id: 'ses_1', location: { directory: '/work' }, model: { providerID: 'claude-agent', id: 'sonnet' }, ...session };
-  const ctx = {
+async function fixture({ model = claude, store = new Map(), options = { priority } } = {}) {
+  const hooks = {};
+  const switches = [];
+  const record = { id: 'ses_1', model };
+  await plugin.setup({
     options,
-    location: { directory: '/work' },
     storage: {
       get: async (key) => store.get(key),
       set: async (key, value) => void store.set(key, value),
@@ -21,84 +20,73 @@ function fixture({ session = {}, store = new Map(), options = { priority } } = {
     },
     session: {
       get: async () => record,
-      context: async () => [],
-      hook: async (name, fn) => { if (name === 'prompt') promptHook = fn; },
-      switchModel: async ({ model }) => { record.model = model; calls.push(['switch', model]); },
-      synthetic: async (input) => void calls.push(['resume', input.description]),
+      hook: async (name, fn) => void (hooks[name] = fn),
+      switchModel: async ({ model: next }) => { record.model = next; switches.push(next); },
     },
-    event: {
-      subscribe: async function* () {
-        for (;;) {
-          if (events.length) yield events.shift();
-          else await new Promise((resolve) => { wake = resolve; });
-        }
-      },
-    },
+  });
+  const fail = async (error = quota) => {
+    const event = { sessionID: 'ses_1', model: record.model, error, decision: { retry: false } };
+    await hooks.retry(event);
+    return event.decision;
   };
-  let count = 0;
-  const fail = async (error, extra = {}) => {
-    events.push({
-      id: `evt_${Math.random()}_${count++}`,
-      type: 'session.execution.failed',
-      location: { directory: '/work' },
-      data: { sessionID: 'ses_1', error },
-      ...extra,
-    });
-    wake?.();
-    await sleep(10);
-  };
-  return { ctx, calls, fail, record, store, prompt: () => promptHook({ sessionID: 'ses_1' }) };
+  const prompt = () => hooks.prompt({ sessionID: 'ses_1' });
+  const waitMs = (provider) => store.get(`exhausted:${provider}`) - Date.now();
+  return { fail, prompt, record, store, switches, waitMs };
 }
 
-const quota = { type: 'provider.quota', message: 'limit', retryAfterMs: 3_600_000 };
-
-test('a subscription limit moves the chat to the next model and resumes it', async () => {
-  const f = fixture();
-  await plugin.setup(f.ctx);
-  await f.fail(quota);
-  assert.deepEqual(f.calls[0], ['switch', { providerID: 'openai', id: 'gpt', variant: 'high' }]);
-  assert.match(f.calls[1][1], /claude-agent.*openai\/gpt/);
+test('a subscription limit moves the chat and retries the same reply', async () => {
+  const f = await fixture();
+  assert.deepEqual(await f.fail(), { retry: true, delay: 0 });
+  assert.deepEqual(f.switches, [gpt]);
 });
 
-test('other errors and subagents are left alone', async () => {
-  const f = fixture();
-  await plugin.setup(f.ctx);
-  await f.fail({ type: 'provider.rate-limit', message: 'slow down' });
-  f.record.parentID = 'ses_0';
-  await f.fail(quota);
-  assert.deepEqual(f.calls, []);
+test('short rate limits and unlisted providers are left to OpenCode', async () => {
+  const f = await fixture();
+  assert.deepEqual(await f.fail({ type: 'provider.rate-limit', message: 'slow down' }), { retry: false });
+  const local = await fixture({ model: { providerID: 'local', id: 'x' } });
+  assert.deepEqual(await local.fail(), { retry: false });
+  assert.equal(f.switches.length + local.switches.length, 0);
 });
 
 test('it stops when every subscription is at its limit', async () => {
-  const f = fixture();
-  await plugin.setup(f.ctx);
-  await f.fail(quota);
-  await f.fail(quota);
-  assert.equal(f.calls.filter(([kind]) => kind === 'switch').length, 1);
+  const f = await fixture();
+  await f.fail();
+  assert.deepEqual(await f.fail(), { retry: false });
+  assert.equal(f.switches.length, 1);
 });
 
-test('a chat on a model outside the list is not moved', async () => {
-  const f = fixture({ session: { model: { providerID: 'local', id: 'x' } } });
-  await plugin.setup(f.ctx);
-  await f.fail(quota);
-  assert.deepEqual(f.calls, []);
+test('the reset time comes from the error body when OpenCode has none', async () => {
+  const body = (details) => ({ type: 'provider.quota', message: 'limit', response: { body: JSON.stringify({ error: details }) } });
+  const relative = await fixture();
+  await relative.fail(body({ resets_in_seconds: 7200 }));
+  assert.ok(Math.abs(relative.waitMs('claude-agent') - 7_200_000) < 5000);
+  const absolute = await fixture();
+  await absolute.fail(body({ resets_at: Math.floor(Date.now() / 1000) + 900 }));
+  assert.ok(Math.abs(absolute.waitMs('claude-agent') - 900_000) < 5000);
+  const unknown = await fixture();
+  await unknown.fail({ type: 'provider.quota', message: 'limit', response: { body: 'not json' } });
+  assert.ok(Math.abs(unknown.waitMs('claude-agent') - 3_600_000) < 5000);
+});
+
+test('a chat on a provider already known to be exhausted is moved before sending', async () => {
+  const f = await fixture({ store: new Map([['exhausted:claude-agent', Date.now() + 3_600_000]]) });
+  await f.prompt();
+  assert.deepEqual(f.record.model, gpt);
 });
 
 test('the next prompt after the reset returns to the preferred model', async () => {
-  const f = fixture();
-  await plugin.setup(f.ctx);
-  await f.fail(quota);
+  const f = await fixture();
+  await f.fail();
   await f.prompt();
   assert.equal(f.record.model.providerID, 'openai');
   f.store.set('exhausted:claude-agent', Date.now() - 1);
   await f.prompt();
-  assert.deepEqual(f.record.model, { providerID: 'claude-agent', id: 'sonnet' });
+  assert.deepEqual(f.record.model, claude);
 });
 
 test('a model the user picked afterwards is kept', async () => {
-  const f = fixture();
-  await plugin.setup(f.ctx);
-  await f.fail(quota);
+  const f = await fixture();
+  await f.fail();
   f.record.model = { providerID: 'openai', id: 'other' };
   f.store.set('exhausted:claude-agent', Date.now() - 1);
   await f.prompt();
@@ -106,24 +94,7 @@ test('a model the user picked afterwards is kept', async () => {
 });
 
 test('the list can be the one line typed into the settings screen', async () => {
-  const f = fixture({ options: { priority: ' claude-agent/sonnet, openai/gpt#high ' } });
-  await plugin.setup(f.ctx);
-  await f.fail(quota);
-  assert.deepEqual(f.calls[0], ['switch', { providerID: 'openai', id: 'gpt', variant: 'high' }]);
-});
-
-test('a copy that was unloaded does nothing with later events', async () => {
-  const f = fixture();
-  const unload = await plugin.setup(f.ctx);
-  await sleep(5);
-  unload();
-  await f.fail(quota);
-  assert.deepEqual(f.calls, []);
-});
-
-test('only the copy loaded for the chat\u2019s own folder acts, even when the event names no folder', async () => {
-  const f = fixture({ session: { location: { directory: '/elsewhere' } } });
-  await plugin.setup(f.ctx);
-  await f.fail(quota, { location: undefined });
-  assert.deepEqual(f.calls, []);
+  const f = await fixture({ options: { priority: ' claude-agent/sonnet, openai/gpt#high ' } });
+  await f.fail();
+  assert.deepEqual(f.switches, [gpt]);
 });

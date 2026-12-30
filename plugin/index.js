@@ -12,7 +12,21 @@ function parseEntry(entry) {
 }
 
 const sameModel = (a, b) => a?.providerID === b.providerID && a.id === b.id;
-const label = (model) => `${model.providerID}/${model.id}`;
+
+// Claude Code reports the reset as `retryAfterMs`. ChatGPT puts it in the error body only.
+function cooldownFor(error) {
+  if (Number.isFinite(error.retryAfterMs)) return error.retryAfterMs;
+  try {
+    const parsed = JSON.parse(error.response?.body);
+    const details = parsed.error ?? parsed;
+    if (Number.isFinite(details.resets_in_seconds)) return details.resets_in_seconds * 1000;
+    const resetsAt = details.resets_at ?? details.resetsAt;
+    if (Number.isFinite(resetsAt)) return resetsAt * 1000 - Date.now();
+  } catch {
+    // No readable body: fall back to the default wait.
+  }
+  return FALLBACK_COOLDOWN_MS;
+}
 
 export default {
   id: 'subscription-priority',
@@ -25,80 +39,59 @@ export default {
     const priority = entries.map(parseEntry);
     if (priority.length < 2) return;
 
+    // A subscription limit covers the whole provider, so it is tracked per provider.
+    const listed = (model) => priority.some((entry) => entry.providerID === model?.providerID);
     const available = async (providerID) => ((await ctx.storage.get(`exhausted:${providerID}`)) ?? 0) <= Date.now();
-
-    async function fallOver(sessionID, error) {
-      const session = await ctx.session.get({ sessionID });
-      // Every open folder loads its own copy of the plugin and each copy hears every failure.
-      // The event does not always name a folder, so the chat decides which copy acts.
-      if (session.location.directory !== ctx.location.directory) return;
-      // A subagent's failure is reported to its parent, which decides what happens next.
-      if (session.parentID) return;
-      const current = session.model
-        ?? (await ctx.session.context({ sessionID })).findLast((message) => message.type === 'assistant')?.model;
-      // A subscription limit covers the whole provider, so any of its models counts as listed.
-      if (!priority.some((model) => model.providerID === current?.providerID)) return;
-
-      const cooldown = Math.max(MIN_COOLDOWN_MS, error.retryAfterMs ?? FALLBACK_COOLDOWN_MS);
-      await ctx.storage.set(`exhausted:${current.providerID}`, Date.now() + cooldown);
-
-      let next;
+    const firstAvailable = async (except) => {
       for (const model of priority) {
-        if (model.providerID !== current.providerID && (await available(model.providerID))) {
-          next = model;
-          break;
-        }
+        if (model.providerID !== except && (await available(model.providerID))) return model;
       }
-      if (!next) return;
+    };
 
+    async function moveTo(sessionID, current, next) {
       const key = `switched:${sessionID}`;
       const previous = await ctx.storage.get(key);
       // After a second fallback the chat still returns to the model it started on.
       await ctx.storage.set(key, { from: previous?.from ?? current, to: next });
       await ctx.session.switchModel({ sessionID, model: next });
-      await ctx.session.synthetic({
-        sessionID,
-        text: 'The previous model provider reached its usage limit. Continue the last request where it stopped.',
-        description: `${current.providerID} reached its limit. Continuing on ${label(next)}.`,
-      });
     }
 
-    async function restore(sessionID) {
-      const key = `switched:${sessionID}`;
-      const switched = await ctx.storage.get(key);
-      if (!switched || !(await available(switched.from.providerID))) return;
-      const session = await ctx.session.get({ sessionID });
-      if (sameModel(session.model, switched.to)) await ctx.session.switchModel({ sessionID, model: switched.from });
-      await ctx.storage.remove(key);
-    }
-
-    await ctx.session.hook('prompt', async (event) => {
+    // Switching inside OpenCode's retry decision continues the same reply, also when the
+    // limit hits halfway through it.
+    await ctx.session.hook('retry', async (event) => {
+      if (event.error.type !== 'provider.quota' || !listed(event.model)) return;
       try {
-        await restore(event.sessionID);
+        const cooldown = Math.max(MIN_COOLDOWN_MS, cooldownFor(event.error));
+        await ctx.storage.set(`exhausted:${event.model.providerID}`, Date.now() + cooldown);
+        const next = await firstAvailable(event.model.providerID);
+        if (!next) return;
+        await moveTo(event.sessionID, event.model, next);
+        event.decision = { retry: true, delay: 0 };
       } catch (error) {
-        console.error('subscription-priority: could not restore the preferred model', error);
+        console.error('subscription-priority: could not switch models', error);
       }
     });
 
-    const events = ctx.event.subscribe({ types: ['session.execution.failed'] })[Symbol.asyncIterator]();
-    let stopped = false;
-    void (async () => {
-      while (!stopped) {
-        const { value, done } = await events.next();
-        // Unloading cannot cancel a pending next(), so the old copy still receives one more event.
-        if (done || stopped) break;
-        if (value.type !== 'session.execution.failed' || value.data.error.type !== 'provider.quota') continue;
-        try {
-          await fallOver(value.data.sessionID, value.data.error);
-        } catch (error) {
-          console.error('subscription-priority: could not switch models', error);
+    await ctx.session.hook('prompt', async ({ sessionID }) => {
+      try {
+        const key = `switched:${sessionID}`;
+        const switched = await ctx.storage.get(key);
+        const session = await ctx.session.get({ sessionID });
+        if (switched && !sameModel(session.model, switched.to)) {
+          // The user picked another model since; theirs stands.
+          await ctx.storage.remove(key);
+        } else if (switched && (await available(switched.from.providerID))) {
+          await ctx.session.switchModel({ sessionID, model: switched.from });
+          await ctx.storage.remove(key);
+          return;
         }
+        // A provider already known to be exhausted is skipped without sending it the prompt.
+        if (!listed(session.model) || (await available(session.model.providerID))) return;
+        const next = await firstAvailable(session.model.providerID);
+        if (next) await moveTo(sessionID, session.model, next);
+      } catch (error) {
+        console.error('subscription-priority: could not choose a model for the prompt', error);
       }
-    })().catch((error) => console.error('subscription-priority: stopped listening', error));
-
-    return () => {
-      stopped = true;
-      void events.return?.();
-    };
+    });
   },
 };

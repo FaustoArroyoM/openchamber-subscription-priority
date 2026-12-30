@@ -2,7 +2,7 @@
 
 
 List your model subscriptions in order.
-When a chat hits a subscription's usage limit, the plugin moves it to the next one and continues the request.
+When a chat hits a subscription's usage limit, the plugin switches to the next one and OpenCode retries the same reply, so you don't send anything again.
 It works in every OpenCode V2 client, including OpenChamber.
 
 ## Set up in OpenChamber
@@ -32,17 +32,19 @@ The list needs at least two entries.
 ## What it does
 
 - It acts only on usage limits (`provider.quota`), not on short rate limits, outages or sign-in errors.
-- It adds a note to the chat saying which provider ran out and which model continues.
+- The chat shows OpenCode's own "model switched" entry, so you can see which model continued.
+- A limit that hits halfway through a reply keeps the half already written and answers again on the next model.
+- A provider already known to be at its limit is skipped before your prompt is sent to it.
 - On your first message after the limit resets, the chat returns to the model it started on, unless you picked another model in between.
+- It takes the reset time from the provider's error.
 - If a provider gives no reset time, it is tried again after one hour.
 - It stops when every listed provider is at its limit.
 
 ## Limits
 
 - A limit is treated as covering the whole provider, even if it applies to one model only.
-- Subagent chats are not switched.
-- It is tested against a stand-in provider that reports a usage limit, not yet against a real Claude or ChatGPT limit.
-- OpenChamber may show the failed attempt's error card under the new reply until the chat is reloaded.
+- Switching for subagent chats has not been tested.
+- It is tested with OpenCode's Claude Agent and OpenAI code receiving simulated limit replies, not yet with a real Claude or ChatGPT limit.
 - The next model receives the conversation history, so switching sends it to that provider.
 
 ## Test
